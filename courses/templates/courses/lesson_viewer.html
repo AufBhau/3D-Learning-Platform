@@ -164,11 +164,23 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
+            gap: 0.85rem;
             color: var(--muted);
             font-size: 0.95rem;
             text-align: center;
             padding: 1.5rem;
             background: rgba(12, 18, 34, 0.72);
+        }
+        .viewer-retry {
+            border: 1px solid rgba(45, 212, 191, 0.45);
+            background: var(--accent);
+            color: #042f2e;
+            padding: 0.55rem 1rem;
+            border-radius: 0.55rem;
+            font-size: 0.88rem;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
         }
         .loader {
             width: 42px;
@@ -195,11 +207,24 @@
             white-space: nowrap;
             border: 1px solid var(--panel-border);
         }
-        .viewer-back {
+        .viewer-chrome {
             position: absolute;
-            top: 1rem;
-            left: 1rem;
+            top: 0;
+            left: 0;
+            right: 0;
             z-index: 4;
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 0.5rem;
+            padding: 0.75rem;
+            pointer-events: none;
+        }
+        .viewer-chrome > * { pointer-events: auto; }
+        .viewer-back {
+            position: static;
+            flex: 0 1 auto;
+            max-width: min(46%, 16rem);
             text-decoration: none;
             color: var(--text);
             background: rgba(12, 18, 34, 0.88);
@@ -208,21 +233,23 @@
             border-radius: 0.55rem;
             font-size: 0.85rem;
             font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
         .viewer-back:hover {
             background: var(--accent-soft);
             border-color: rgba(45, 212, 191, 0.4);
         }
+        .viewer-back-narrow { display: none; }
         .viewer-toolbar {
-            position: absolute;
-            top: 1rem;
-            right: 1rem;
-            z-index: 4;
+            position: static;
             display: flex;
             flex-wrap: wrap;
             justify-content: flex-end;
             gap: 0.45rem;
-            max-width: calc(100% - 10rem);
+            flex: 1 1 auto;
+            min-width: 0;
         }
         .viewer-tool-btn {
             border: 1px solid var(--panel-border);
@@ -267,6 +294,9 @@
             color: #0c1222;
             box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35);
         }
+        .hotspot-label.is-occluded {
+            opacity: 0.22;
+        }
         .hotspot-name-tag {
             position: absolute;
             top: 0;
@@ -303,6 +333,23 @@
                 border-bottom: 1px solid var(--panel-border);
             }
             #instructions { font-size: 0.78rem; white-space: normal; text-align: center; max-width: 90%; }
+        }
+        @media (max-width: 768px) {
+            .viewer-back-wide { display: none; }
+            .viewer-back-narrow { display: inline; }
+            .viewer-back { max-width: none; }
+            .viewer-tool-btn { padding: 0.45rem 0.6rem; font-size: 0.78rem; }
+        }
+        @media (max-width: 375px) {
+            .viewer-chrome {
+                flex-wrap: wrap;
+                padding: 0.55rem;
+            }
+            .viewer-toolbar {
+                width: 100%;
+                justify-content: flex-start;
+            }
+            .viewer-tool-btn { flex: 1 1 auto; }
         }
     </style>
 </head>
@@ -374,28 +421,37 @@
         </aside>
 
         <div id="viewer">
-            <div class="viewer-toolbar" aria-label="Viewer controls">
-                <button type="button" class="viewer-tool-btn" onclick="resetCamera()">Reset view</button>
-                <button type="button" class="viewer-tool-btn" id="btn-auto-rotate" onclick="toggleRotation()">Auto-rotate</button>
-                <button type="button" class="viewer-tool-btn" id="btn-wireframe" onclick="toggleWireframe()">Wireframe</button>
+            <div class="viewer-chrome">
+                {% if educator_return %}
+                <a href="{{ educator_return.lesson_edit_url }}" id="viewer-back" class="viewer-back">
+                    <span class="viewer-back-wide">← Edit lesson</span>
+                    <span class="viewer-back-narrow">← Back</span>
+                </a>
+                {% else %}
+                <a href="{% url 'course_detail' course.id %}" id="viewer-back" class="viewer-back">
+                    <span class="viewer-back-wide">← {{ course.title }}</span>
+                    <span class="viewer-back-narrow">← Back</span>
+                </a>
+                {% endif %}
+                <div class="viewer-toolbar" aria-label="Viewer controls">
+                    <button type="button" class="viewer-tool-btn" onclick="resetCamera()">Reset view</button>
+                    <button type="button" class="viewer-tool-btn" id="btn-auto-rotate" onclick="toggleRotation()">Auto-rotate</button>
+                    <button type="button" class="viewer-tool-btn" id="btn-wireframe" onclick="toggleWireframe()">Wireframe</button>
+                </div>
             </div>
             <div id="loading">
                 <div class="loader"></div>
-                <p>Loading 3D Model...</p>
+                <p>Loading lesson…</p>
             </div>
             <div id="instructions">Drag to rotate · Scroll to zoom · Click a hotspot</div>
-            {% if educator_return %}
-            <a href="{{ educator_return.lesson_edit_url }}" id="viewer-back" class="viewer-back">← Edit lesson</a>
-            {% else %}
-            <a href="{% url 'course_detail' course.id %}" id="viewer-back" class="viewer-back">← {{ course.title }}</a>
-            {% endif %}
         </div>
     </div>
 
     {{ viewer_config|json_script:"viewer-config" }}
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-    <script src="{% static 'js/lesson_viewer.js' %}?v=10"></script>
+    <script src="{% static 'vendor/three/three.min.js' %}?v=128"></script>
+    <script src="{% static 'vendor/three/OrbitControls.js' %}?v=128"></script>
+    <script src="{% static 'vendor/three/GLTFLoader.js' %}?v=128"></script>
+    <script src="{% static 'js/camera_fit.js' %}?v=1"></script>
+    <script src="{% static 'js/lesson_viewer.js' %}?v=13"></script>
 </body>
 </html>

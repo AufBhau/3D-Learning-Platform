@@ -99,6 +99,11 @@ class ViewerProgressTests(TestCase):
         response = self.client.get(reverse("lesson_viewer", args=[self.lesson.id]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(StudentProgress.objects.count(), before)
+        self.assertContains(response, "vendor/three/three.min.js")
+        self.assertContains(response, "vendor/three/OrbitControls.js")
+        self.assertContains(response, "vendor/three/GLTFLoader.js")
+        self.assertNotContains(response, "cdnjs.cloudflare.com")
+        self.assertNotContains(response, "cdn.jsdelivr.net")
 
     def test_mark_complete_creates_progress(self):
         self.client.force_login(self.student)

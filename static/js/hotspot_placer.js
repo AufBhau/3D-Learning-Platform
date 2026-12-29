@@ -29,6 +29,7 @@
   let pointer = new THREE.Vector2();
   let pointerDown = null;
   let placed = false;
+  let userMovedCamera = false;
 
   function setStatus(message, ok) {
     if (!statusEl) return;
@@ -165,6 +166,9 @@
     controls = new THREE.OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.addEventListener("start", function () {
+      userMovedCamera = true;
+    });
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
     const key = new THREE.DirectionalLight(0xffffff, 1);
@@ -188,20 +192,30 @@
     animate();
   }
 
+  function computeBaseFit(object3d) {
+    if (
+      window.LearningPlatformCameraFit &&
+      typeof window.LearningPlatformCameraFit.baseFitDistance === "function"
+    ) {
+      return window.LearningPlatformCameraFit.baseFitDistance(object3d, camera, 1.25);
+    }
+    const box = new THREE.Box3().setFromObject(object3d);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const fitHeightDistance =
+      maxDim / (2 * Math.tan((Math.PI * camera.fov) / 360));
+    const fitWidthDistance = fitHeightDistance / Math.max(camera.aspect, 0.01);
+    return Math.max(fitHeightDistance, fitWidthDistance) * 1.25;
+  }
+
   function fitCameraToObject(object3d) {
     if (!object3d || !camera || !controls) return;
 
     const box = new THREE.Box3().setFromObject(object3d);
     if (box.isEmpty()) return;
 
-    const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z) || 1;
-
-    const fitHeightDistance =
-      maxDim / (2 * Math.tan((Math.PI * camera.fov) / 360));
-    const fitWidthDistance = fitHeightDistance / camera.aspect;
-    const baseFit = Math.max(fitHeightDistance, fitWidthDistance) * 1.15;
+    const baseFit = computeBaseFit(object3d);
 
     const distanceFactor = Math.max(Number(CAMERA_ZOOM.distance) || 1, 0.05);
     let minFactor = Math.max(Number(CAMERA_ZOOM.min) || 0.25, 0.05);
@@ -213,6 +227,7 @@
     }
     const clamped = Math.min(Math.max(distanceFactor, minFactor), maxFactor);
     const distance = baseFit * clamped;
+    userMovedCamera = false;
 
     camera.near = Math.max(distance / 100, 0.01);
     camera.far = Math.max(distance * 100, 100);
@@ -359,6 +374,9 @@
     camera.aspect = size.width / size.height;
     camera.updateProjectionMatrix();
     renderer.setSize(size.width, size.height, false);
+    if (!userMovedCamera && currentModel) {
+      fitCameraToObject(currentModel);
+    }
   }
 
   function animate() {

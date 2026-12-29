@@ -42,7 +42,8 @@ def login_view(request):
         return redirect(_default_redirect(request.user))
 
     if request.method == "POST":
-        if too_many_attempts(request, prefix="login"):
+        username = request.POST.get("username", "")
+        if too_many_attempts(request, prefix="login", username=username):
             messages.error(
                 request,
                 "Too many failed login attempts. Please wait a few minutes and try again.",
@@ -61,7 +62,7 @@ def login_view(request):
             password = form.cleaned_data.get("password")
             user = authenticate(username=username, password=password)
             if user is not None:
-                clear_attempts(request, prefix="login")
+                clear_attempts(request, prefix="login", username=username)
                 login(request, user)
                 messages.success(request, f"Welcome back, {username}!")
                 next_url = request.POST.get("next") or request.GET.get("next")
@@ -72,7 +73,7 @@ def login_view(request):
                 ):
                     return redirect(next_url)
                 return redirect(_default_redirect(user))
-        record_failed_attempt(request, prefix="login")
+        record_failed_attempt(request, prefix="login", username=username)
     else:
         form = AuthenticationForm()
 
