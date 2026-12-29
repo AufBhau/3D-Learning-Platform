@@ -99,6 +99,11 @@ class ViewerProgressTests(TestCase):
         response = self.client.get(reverse("lesson_viewer", args=[self.lesson.id]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(StudentProgress.objects.count(), before)
+        self.assertContains(response, "vendor/three/three.min.js")
+        self.assertContains(response, "vendor/three/OrbitControls.js")
+        self.assertContains(response, "vendor/three/GLTFLoader.js")
+        self.assertNotContains(response, "cdnjs.cloudflare.com")
+        self.assertNotContains(response, "cdn.jsdelivr.net")
 
     def test_mark_complete_creates_progress(self):
         self.client.force_login(self.student)
@@ -245,7 +250,7 @@ class UploadSizeValidationTests(TestCase):
                     content_type="model/gltf-binary",
                 )
             },
-            course=Course(title="tmp", description="d"),
+            course=Course.objects.create(title="tmp", description="d"),
         )
         self.assertFalse(form.is_valid())
         self.assertIn("model_file", form.errors)
@@ -503,6 +508,7 @@ class ApiThrottleTests(TestCase):
     def test_anon_api_returns_429_when_rate_exceeded(self):
         from unittest.mock import patch
 
+        from django.core.cache import cache
         from rest_framework.throttling import AnonRateThrottle
 
         from courses.api_views import CourseListAPIView
@@ -510,6 +516,9 @@ class ApiThrottleTests(TestCase):
         class BurstThrottle(AnonRateThrottle):
             rate = "2/min"
 
+        # Earlier tests also call the API as anonymous. Throttle history
+        # lives in the process-wide cache, so start this check from empty.
+        cache.clear()
         Course.objects.create(title="T", description="d")
         with patch.object(CourseListAPIView, "throttle_classes", [BurstThrottle]):
             self.assertEqual(self.client.get("/api/courses/").status_code, 200)

@@ -30,6 +30,7 @@
   let isDraggingModel = false;
   let lastPointer = null;
   let baseFitDistance = 1;
+  let userMovedCamera = false;
   const _euler = new THREE.Euler(0, 0, 0, "XYZ");
   const _deltaEuler = new THREE.Euler(0, 0, 0, "XYZ");
   const _quaternion = new THREE.Quaternion();
@@ -161,11 +162,17 @@
   }
 
   function computeBaseFit(object3d) {
+    if (
+      window.LearningPlatformCameraFit &&
+      typeof window.LearningPlatformCameraFit.baseFitDistance === "function"
+    ) {
+      return window.LearningPlatformCameraFit.baseFitDistance(object3d, camera, 1.25);
+    }
     const box = new THREE.Box3().setFromObject(object3d);
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
     const fitDist = maxDim / (2 * Math.tan((Math.PI * camera.fov) / 360));
-    return fitDist * 1.7;
+    return fitDist * 1.25;
   }
 
   function fitCameraToObject(object3d) {
@@ -177,6 +184,7 @@
     applyZoomLimits();
     const zoom = readZoom();
     const distance = baseFitDistance * zoom.distance;
+    userMovedCamera = false;
     camera.position.set(
       center.x + distance * 0.55,
       center.y + distance * 0.35,
@@ -295,6 +303,9 @@
     controls.enableRotate = false;
     controls.enableZoom = true;
     controls.addEventListener("change", syncZoomInputFromCamera);
+    controls.addEventListener("start", function () {
+      userMovedCamera = true;
+    });
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.9));
     const key = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -317,6 +328,9 @@
     camera.aspect = width / Math.max(height, 1);
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
+    if (!userMovedCamera && currentRoot) {
+      fitCameraToObject(currentRoot);
+    }
   }
 
   function animate() {

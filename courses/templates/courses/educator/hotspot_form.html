@@ -100,8 +100,9 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-<script src="{% static 'js/hotspot_placer.js' %}?v=7"></script>
+<script src="{% static 'vendor/three/three.min.js' %}?v=128"></script>
+<script src="{% static 'vendor/three/OrbitControls.js' %}?v=128"></script>
+<script src="{% static 'vendor/three/GLTFLoader.js' %}?v=128"></script>
+<script src="{% static 'js/camera_fit.js' %}?v=1"></script>
+<script src="{% static 'js/hotspot_placer.js' %}?v=8"></script>
 {% endblock %}

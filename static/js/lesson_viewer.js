@@ -9,7 +9,7 @@
   const progressActionsEl = document.getElementById("progress-actions");
   const configEl = document.getElementById("viewer-config");
 
-  if (!viewerEl || typeof THREE === "undefined" || !configEl) {
+  if (!viewerEl || !configEl) {
     return;
   }
 
@@ -27,15 +27,28 @@
   let currentModel = null;
   let wireframeOn = false;
   let autoRotate = false;
-  let initialCameraPosition = new THREE.Vector3(3, 2, 5);
-  let initialTarget = new THREE.Vector3(0, 0, 0);
-  let annotationGroup = new THREE.Group();
-  let raycaster = new THREE.Raycaster();
-  let pointer = new THREE.Vector2();
+  let userMovedCamera = false;
+  let initialCameraPosition = null;
+  let initialTarget = null;
+  let annotationGroup = null;
+  let raycaster = null;
+  let pointer = null;
   let selectedAnnotationId = null;
   const markerById = {};
   const labelEls = [];
+  const occlusionById = {};
   let nameTagEl = null;
+  let lastOcclusionCheck = 0;
+  let sceneReady = false;
+
+  function threeReady() {
+    return (
+      typeof THREE !== "undefined" &&
+      typeof THREE.WebGLRenderer === "function" &&
+      typeof THREE.OrbitControls === "function" &&
+      typeof THREE.GLTFLoader === "function"
+    );
+  }
 
   function getCookie(name) {
     const match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
@@ -47,14 +60,29 @@
     loadingEl.style.display = "flex";
     if (showSpinner) {
       loadingEl.innerHTML =
-        '<div class="loader"></div><p>' + message + "</p>";
+        '<div class="loader"></div><p>' + escapeHtml(message) + "</p>";
     } else {
-      loadingEl.innerHTML = "<p>" + message + "</p>";
+      loadingEl.innerHTML = "<p>" + escapeHtml(message) + "</p>";
     }
   }
 
   function hideLoading() {
     if (loadingEl) loadingEl.style.display = "none";
+  }
+
+  function showViewerError(message) {
+    if (!loadingEl) return;
+    loadingEl.style.display = "flex";
+    loadingEl.innerHTML =
+      "<p>" +
+      escapeHtml(message) +
+      '</p><button type="button" class="viewer-retry" id="viewer-retry">Retry</button>';
+    const retryBtn = document.getElementById("viewer-retry");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", function () {
+        window.location.reload();
+      });
+    }
   }
 
   function showToast(message, kind) {
@@ -117,13 +145,13 @@
   }
 
   async function fetchLesson() {
-    setLoadingMessage("Loading lesson from API...", true);
+    setLoadingMessage("Loading lesson…", true);
     const response = await fetch(config.lessonApiUrl, {
       headers: { Accept: "application/json" },
       credentials: "same-origin",
     });
     if (!response.ok) {
-      throw new Error("API request failed (" + response.status + ")");
+      throw new Error("Could not load this lesson.");
     }
     return response.json();
   }
@@ -155,7 +183,9 @@
     const width = viewerEl.clientWidth;
     const height = viewerEl.clientHeight;
 
-    camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2000);
+    camera = new THREE.PerspectiveCamera(50, width / Math.max(height, 1), 0.1, 2000);
+    initialCameraPosition = new THREE.Vector3(3, 2, 5);
+    initialTarget = new THREE.Vector3(0, 0, 0);
     camera.position.copy(initialCameraPosition);
 
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -170,6 +200,13 @@
     controls.target.copy(initialTarget);
     controls.autoRotate = false;
     controls.autoRotateSpeed = 1.2;
+    controls.addEventListener("start", function () {
+      userMovedCamera = true;
+    });
+
+    annotationGroup = new THREE.Group();
+    raycaster = new THREE.Raycaster();
+    pointer = new THREE.Vector2();
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x334155, 0.85));
 
@@ -183,7 +220,25 @@
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("resize", onResize);
+    sceneReady = true;
     animate();
+  }
+
+  function tryInitScene() {
+    if (sceneReady) return true;
+    if (!threeReady()) return false;
+    try {
+      initScene();
+      return true;
+    } catch (error) {
+      console.error("3D viewer could not start:", error);
+      sceneReady = false;
+      scene = null;
+      camera = null;
+      renderer = null;
+      controls = null;
+      return false;
+    }
   }
 
   function startViewer() {
@@ -215,7 +270,6 @@
     if (currentModel) {
       scene.remove(currentModel);
     }
-    // Keep hotspots parented to the oriented root so they follow rotation edits.
     if (annotationGroup.parent) {
       annotationGroup.parent.remove(annotationGroup);
     }
@@ -257,6 +311,7 @@
       url,
       function (gltf) {
         mountModel(gltf.scene);
+        userMovedCamera = false;
         fitCameraToObject(currentModel);
         createAnnotationMarkers();
         hideLoading();
@@ -265,7 +320,7 @@
       function (error) {
         console.error("Failed to load model:", error);
         setLoadingMessage(
-          "Could not load this 3D model. Check that the file is a valid .glb / .gltf.",
+          "Could not load this 3D model. You can still read the lesson and hotspot notes.",
           false
         );
         addPlaceholderModel();
@@ -275,15 +330,25 @@
     );
   }
 
-  function fitCameraToObject(object3d) {
-    if (!object3d) return;
-
+  function computeBaseFit(object3d) {
+    if (
+      window.LearningPlatformCameraFit &&
+      typeof window.LearningPlatformCameraFit.baseFitDistance === "function"
+    ) {
+      return window.LearningPlatformCameraFit.baseFitDistance(object3d, camera, 1.25);
+    }
     const box = new THREE.Box3().setFromObject(object3d);
     const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
-    const fitDist = maxDim / (2 * Math.tan((Math.PI * camera.fov) / 360));
-    baseFitDistance = fitDist * 1.6;
+    return (maxDim / (2 * Math.tan((Math.PI * camera.fov) / 360))) * 1.6;
+  }
+
+  function fitCameraToObject(object3d) {
+    if (!object3d || !camera || !controls) return;
+
+    const box = new THREE.Box3().setFromObject(object3d);
+    const center = box.getCenter(new THREE.Vector3());
+    baseFitDistance = computeBaseFit(object3d);
 
     const distanceFactor = Math.max(Number(CAMERA_ZOOM.distance) || 1, 0.05);
     let minFactor = Math.max(Number(CAMERA_ZOOM.min) || 0.25, 0.05);
@@ -324,6 +389,7 @@
   }
 
   function createAnnotationMarkers() {
+    if (!annotationGroup) return;
     while (annotationGroup.children.length) {
       annotationGroup.remove(annotationGroup.children[0]);
     }
@@ -337,8 +403,10 @@
     Object.keys(markerById).forEach(function (key) {
       delete markerById[key];
     });
+    Object.keys(occlusionById).forEach(function (key) {
+      delete occlusionById[key];
+    });
 
-    // Hotspots live in the oriented model root so they rotate with it.
     if (currentModel && annotationGroup.parent !== currentModel) {
       currentModel.add(annotationGroup);
     }
@@ -384,11 +452,11 @@
     if (currentModel) {
       currentModel.updateMatrixWorld(true);
     }
+    lastOcclusionCheck = 0;
+    refreshOcclusion();
   }
 
   function estimateMarkerScale() {
-    // Size markers from the model only. An absolute minimum (e.g. 0.04) makes
-    // hotspots enormous on small/normalized GLBs.
     if (!currentModel) return 0.03;
     const size = new THREE.Box3()
       .setFromObject(currentModel)
@@ -397,8 +465,49 @@
     return maxDim * 0.008;
   }
 
+  function isAnnotationObject(object3d) {
+    let node = object3d;
+    while (node) {
+      if (node === annotationGroup) return true;
+      node = node.parent;
+    }
+    return false;
+  }
+
+  function isHotspotOccluded(marker) {
+    if (!camera || !currentModel || !raycaster) return false;
+    const worldPos = new THREE.Vector3();
+    marker.getWorldPosition(worldPos);
+    const toMarker = worldPos.clone().sub(camera.position);
+    const markerDistance = toMarker.length();
+    if (markerDistance < 1e-6) return false;
+
+    raycaster.set(camera.position, toMarker.normalize());
+    const hits = raycaster.intersectObject(currentModel, true);
+    const tolerance = Math.max(estimateMarkerScale() * 2.5, markerDistance * 0.01);
+    for (let i = 0; i < hits.length; i += 1) {
+      const hit = hits[i];
+      if (isAnnotationObject(hit.object)) continue;
+      if (hit.distance < markerDistance - tolerance) {
+        return true;
+      }
+      break;
+    }
+    return false;
+  }
+
+  function refreshOcclusion() {
+    const now = performance.now();
+    if (now - lastOcclusionCheck < 120) return;
+    lastOcclusionCheck = now;
+    Object.keys(markerById).forEach(function (key) {
+      occlusionById[key] = isHotspotOccluded(markerById[key]);
+    });
+  }
+
   function updateLabels() {
-    if (!labelEls.length) return;
+    if (!labelEls.length || !camera) return;
+    refreshOcclusion();
     const width = viewerEl.clientWidth;
     const height = viewerEl.clientHeight;
     const nameTag = ensureNameTag();
@@ -411,19 +520,20 @@
       const marker = markerById[id];
       if (!marker) return;
 
-      // Markers are children of the rotated model — project world position.
       marker.getWorldPosition(worldPos);
       const pos = worldPos.clone().project(camera);
-      const visible =
+      const inFrustum =
         pos.z > -1 &&
         pos.z < 1 &&
         pos.x >= -1.2 &&
         pos.x <= 1.2 &&
         pos.y >= -1.2 &&
         pos.y <= 1.2;
+      const occluded = Boolean(occlusionById[id]);
 
-      if (!visible) {
+      if (!inFrustum) {
         label.style.display = "none";
+        label.classList.remove("is-occluded");
         return;
       }
 
@@ -434,8 +544,11 @@
       label.style.transform =
         "translate(-50%, -50%) translate(" + x + "px," + y + "px)";
       label.classList.toggle("is-active", isActive);
+      label.classList.toggle("is-occluded", occluded);
+      label.style.opacity = occluded ? "0.22" : "1";
+      label.style.pointerEvents = occluded ? "none" : "auto";
       label.textContent = label.dataset.index;
-      if (isActive) {
+      if (isActive && !occluded) {
         activeScreen = { x: x, y: y };
         activeTitle = label.dataset.title || "Hotspot";
       }
@@ -446,7 +559,6 @@
       return;
     }
 
-    // Place the name beside the marker so it does not cover the component.
     nameTag.textContent = activeTitle;
     nameTag.classList.add("is-visible");
     const gap = 20;
@@ -491,11 +603,9 @@
     const activeItem = document.querySelector(
       '.hotspot-list-item[data-annotation-id="' + id + '"]'
     );
-    // Scroll to the matching list row (title + description). Fall back to detail.
     const target = activeItem || hotspotDetailEl;
     if (!sidebar || !target || target.hidden) return;
 
-    // Scroll the sidebar overflow container directly.
     requestAnimationFrame(function () {
       const sidebarTop = sidebar.getBoundingClientRect().top;
       const targetTop = target.getBoundingClientRect().top;
@@ -507,12 +617,57 @@
     });
   }
 
+  function turnCameraToHotspot(marker) {
+    const hotspotPos = new THREE.Vector3();
+    marker.getWorldPosition(hotspotPos);
+    const distance = camera.position.distanceTo(controls.target) || baseFitDistance || 3;
+    const currentDir = camera.position.clone().sub(controls.target);
+    if (currentDir.lengthSq() < 1e-8) {
+      currentDir.set(0.55, 0.35, 1);
+    }
+    currentDir.normalize();
+
+    const candidates = [
+      currentDir.clone().negate(),
+      currentDir.clone(),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0.55, 0.35, 1).normalize(),
+      new THREE.Vector3(-0.55, 0.35, -1).normalize(),
+    ];
+
+    const savedPos = camera.position.clone();
+    const savedTarget = controls.target.clone();
+    let chosen = hotspotPos.clone().add(currentDir.clone().negate().multiplyScalar(distance));
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const dir = candidates[i].clone().normalize();
+      const trialPos = hotspotPos.clone().add(dir.multiplyScalar(distance));
+      camera.position.copy(trialPos);
+      camera.updateMatrixWorld(true);
+      if (!isHotspotOccluded(marker)) {
+        chosen = trialPos;
+        break;
+      }
+    }
+
+    camera.position.copy(savedPos);
+    controls.target.copy(savedTarget);
+    camera.updateMatrixWorld(true);
+
+    userMovedCamera = true;
+    animateCameraTo(chosen, hotspotPos, 450);
+  }
+
   function focusAnnotation(id) {
     const annotation = ANNOTATIONS.find(function (item) {
       return item.id === id;
     });
-    const marker = markerById[id];
-    if (!annotation || !marker) return;
+    if (!annotation) return;
 
     selectedAnnotationId = id;
     showHotspotDetail(annotation);
@@ -526,11 +681,23 @@
 
     scrollHotspotTextIntoView(id);
 
+    const marker = markerById[id];
+    if (!marker || !camera || !controls || !currentModel) return;
+
+    lastOcclusionCheck = 0;
+    const hidden = isHotspotOccluded(marker);
+    occlusionById[id] = hidden;
+    if (hidden) {
+      turnCameraToHotspot(marker);
+      return;
+    }
+
     const endTarget = new THREE.Vector3();
     marker.getWorldPosition(endTarget);
     const offset = camera.position.clone().sub(controls.target).normalize();
     const distance = camera.position.distanceTo(controls.target) || 3;
     const endPos = endTarget.clone().add(offset.multiplyScalar(distance));
+    userMovedCamera = true;
     animateCameraTo(endPos, endTarget, 450);
   }
 
@@ -560,13 +727,16 @@
   }
 
   function onPointerDown(event) {
+    if (!renderer || !camera || !raycaster) return;
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(annotationGroup.children, false);
     if (hits.length) {
-      focusAnnotation(hits[0].object.userData.annotationId);
+      const id = hits[0].object.userData.annotationId;
+      if (occlusionById[id]) return;
+      focusAnnotation(id);
     }
   }
 
@@ -594,6 +764,9 @@
     camera.aspect = width / Math.max(height, 1);
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
+    if (!userMovedCamera && currentModel) {
+      fitCameraToObject(currentModel);
+    }
   }
 
   function animate() {
@@ -610,7 +783,14 @@
 
   window.resetCamera = function () {
     if (!camera || !controls) return;
-    animateCameraTo(initialCameraPosition.clone(), initialTarget.clone(), 400);
+    userMovedCamera = false;
+    if (currentModel) {
+      fitCameraToObject(currentModel);
+      return;
+    }
+    if (initialCameraPosition && initialTarget) {
+      animateCameraTo(initialCameraPosition.clone(), initialTarget.clone(), 400);
+    }
   };
 
   window.toggleRotation = function () {
@@ -645,23 +825,32 @@
     });
   }
 
-  initScene();
-
-  fetchLesson()
-    .then(function (lesson) {
+  async function bootViewer() {
+    try {
+      const lesson = await fetchLesson();
       MODEL_URL = lesson.model_url || "";
       MODEL_ORIENTATION = lesson.model_orientation || { x: 0, y: 0, z: 0 };
       CAMERA_ZOOM = lesson.camera_zoom || { distance: 1, min: 0.25, max: 6 };
       ANNOTATIONS = lesson.annotations || [];
       renderHotspotList(ANNOTATIONS);
       updateCompletionUI(Boolean(lesson.completed));
+
+      if (!tryInitScene()) {
+        showViewerError(
+          "This device cannot show the 3D model. You can still read the lesson and hotspot notes."
+        );
+        return;
+      }
       startViewer();
-    })
-    .catch(function (error) {
+    } catch (error) {
       console.error(error);
-      setLoadingMessage(
-        "Could not load lesson API. Check /api/lessons/<id>/.",
-        false
-      );
-    });
+      if (hotspotListEl && hotspotListEl.textContent.indexOf("Loading from API") !== -1) {
+        hotspotListEl.innerHTML =
+          "<p class=\"info-box\" style=\"margin:0\">Hotspots could not be loaded.</p>";
+      }
+      showViewerError("Could not load this lesson. Please try again.");
+    }
+  }
+
+  bootViewer();
 })();

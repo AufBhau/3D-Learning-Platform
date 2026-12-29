@@ -114,12 +114,20 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "learning_platform.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+# No DATABASE_URL: local runserver and tests keep using SQLite.
+# Docker Compose and AWS set DATABASE_URL, and that environment uses PostgreSQL.
+_db_url = env("DATABASE_URL")
+if _db_url:
+    import dj_database_url
+
+    DATABASES = {"default": dj_database_url.parse(_db_url, conn_max_age=600)}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
     }
-}
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -169,6 +177,11 @@ SERVE_MEDIA = env_bool("DJANGO_SERVE_MEDIA", True)
 # Login brute-force protection (cache-backed).
 LOGIN_ATTEMPT_LIMIT = int(env("DJANGO_LOGIN_ATTEMPT_LIMIT", "5"))
 LOGIN_ATTEMPT_WINDOW = int(env("DJANGO_LOGIN_ATTEMPT_WINDOW", "300"))
+# Higher ceiling for all failures from one client IP (stops username spraying).
+LOGIN_IP_ATTEMPT_LIMIT = int(env("DJANGO_LOGIN_IP_ATTEMPT_LIMIT", "20"))
+# 0 = ignore X-Forwarded-For and use REMOTE_ADDR. Set to the number of reverse
+# proxies you control (usually 1). Never trust the header without this.
+TRUSTED_PROXY_COUNT = int(env("DJANGO_TRUSTED_PROXY_COUNT", "0"))
 
 # Upload caps (request body + per-field checks in forms/serializers).
 DATA_UPLOAD_MAX_MEMORY_SIZE = int(env("DJANGO_DATA_UPLOAD_MAX_MEMORY_SIZE", str(25 * 1024 * 1024)))

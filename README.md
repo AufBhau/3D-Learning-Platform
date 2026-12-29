@@ -1,93 +1,97 @@
 # 3D Learning Platform
 
-A Django web app for teaching with interactive 3D models. Students explore `.glb` / `.gltf` lessons in the browser, click hotspots on important parts, and track progress. Educators create courses, upload models, and place annotations in a visual editor.
+Learn by turning things around. Students open a lesson, rotate a real 3D model in the browser, and click numbered hotspots that explain each part. Educators build those lessons by clicking on the model, with no code or coordinates to type.
 
-**Live idea:** open a course → load a lesson → orbit the model → follow numbered hotspots along a learning path.
+**[Open the live site](https://3dlearning.duckdns.org/)** (no login needed to explore) · Python · Django 5.2 · Django REST Framework · Three.js · PostgreSQL · Docker
+
+![Animal cell lesson with numbered hotspots and explanations](docs/viewer.png)
+
+**Try it:** open the [Animal Cell lesson](https://3dlearning.duckdns.org/viewer/13/), drag to rotate, and click a hotspot. The site has 25 lessons across cell biology, electronics and electrical machines.
+
+---
 
 ## Features
 
-- **3D lesson viewer** — Three.js viewer with orbit, zoom, wireframe, auto-rotate, and hotspot labels
-- **Hotspots / annotations** — Clickable markers on the model with titles and explanations
-- **Visual learning path** — Ordered lesson flow so students know what to explore next
-- **Student & educator roles** — Public signup is student-only; educators are granted via Django admin
-- **Course management** — Educators create courses, lessons, upload models, and place hotspots
-- **Progress tracking** — Mark lessons complete and see per-course completion
-- **REST API** — Course/lesson/progress endpoints plus educator CRUD via Django REST Framework
-- **Demo seed** — One command creates a sample course, box model, and hotspots
+**For students**
+- Rotate, zoom, auto-rotate and wireframe any model, on desktop or phone
+- Numbered hotspots with explanations, in a suggested learning order
+- Progress saved per lesson and per course after signing in
 
-## Tech stack
+**For educators**
+- Create courses and lessons, and upload `.glb` or `.gltf` models
+- Place hotspots by clicking the model; coordinates fill in automatically
+- Set each lesson's starting angle and zoom limits in a live preview
+
+**For developers**
+- REST API for courses, lessons, progress and educator editing
+
+![Placing a hotspot by clicking the model](docs/hotspot-editor.png)
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    B[Browser<br>Three.js viewer] -->|pages| D[Django views]
+    B -->|lesson data, progress| A[REST API]
+    D --> DB[(PostgreSQL or SQLite)]
+    A --> DB
+    B -->|.glb models| M[Media storage]
+```
 
 | Layer | Tools |
-| --- | --- |
-| Backend | Django 4.2, Django REST Framework |
-| Frontend | Django templates, vanilla JS, Three.js |
-| Database | SQLite (default) |
-| Media | Pillow (thumbnails), `.glb` / `.gltf` models |
+|-------|-------|
+| Backend | Django 5.2 LTS, Django REST Framework |
+| 3D viewer | Three.js r128 with plain JavaScript, served by the app |
+| Database | PostgreSQL (Docker and production), SQLite (local default) |
+| Serving | Gunicorn and WhiteNoise |
+| Testing | Django test suite on every push with GitHub Actions |
 
-## Quick start
+### Engineering notes
 
-### Requirements
+- **Hotspots are stored in the model's own coordinates**, so they stay attached to the right part however the model is rotated or scaled.
+- **The viewer has no CDN dependency.** Three.js is bundled, so an ad blocker or restricted network cannot leave a lesson stuck loading. A failed load offers a retry.
+- **Ownership is part of the database query.** Educator pages look up `course__owner=request.user`, so another educator's content returns 404 rather than relying on a separate check.
+- **Uploads are checked by content, not just by name.** An HTML file renamed to `.glb` is rejected, as are oversized files.
+- **Login limits work per username and per IP.** `X-Forwarded-For` is ignored unless the number of trusted proxies is configured, so it cannot be spoofed to get around the limit.
+- **Marking a lesson complete is safe to repeat.** A unique constraint and an atomic get-or-create prevent duplicate progress rows.
 
-- Python 3.10+ recommended
-- pip / venv
+---
 
-### Setup
+## Run it locally
+
+Needs Python 3.12 or newer.
 
 ```bash
-# Clone
 git clone https://github.com/AufBhau/3D-Learning-Platform.git
 cd 3D-Learning-Platform
-
-# Virtualenv
 python -m venv venv
+venv\Scripts\activate            # Windows
+# source venv/bin/activate       # macOS / Linux
 
-# Windows
-venv\Scripts\activate
-
-# macOS / Linux
-source venv/bin/activate
-
-# Dependencies
 pip install -r requirements.txt
+copy .env.example .env           # Windows
+# cp .env.example .env           # macOS / Linux
 
-# Environment
-copy .env.example .env          # Windows
-# cp .env.example .env          # macOS / Linux
-
-# Database
 python manage.py migrate
-
-# Optional demo course + 3D box
-python manage.py seed_demo
-
-# Run
+python manage.py seed_demo       # adds a sample box lesson
 python manage.py runserver
 ```
 
-Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
+Open <http://127.0.0.1:8000/>.
 
-### Environment variables
+### With Docker and PostgreSQL
 
-Copy `.env.example` to `.env` (loaded automatically). Defaults are fail-closed: `DEBUG` is off unless set, and `DJANGO_SECRET_KEY` is required when `DEBUG` is false.
+Create `.env` as above, set `POSTGRES_PASSWORD` in it, then:
 
-| Variable | Purpose |
-| --- | --- |
-| `DJANGO_SECRET_KEY` | Secret key (required when `DJANGO_DEBUG` is not `True`) |
-| `DJANGO_DEBUG` | `True` / `False` (default `False`) |
-| `DJANGO_ALLOWED_HOSTS` | Comma-separated hosts |
-| `DJANGO_CSRF_TRUSTED_ORIGINS` | Trusted origins for CSRF (e.g. `https://your-domain.com`) |
+```bash
+docker compose up --build
+```
 
-See `learning_platform/settings.py`.
+### Become an educator
 
-**Production static/media:** WhiteNoise serves collected static files when `DEBUG=False`. Uploaded media stays on local disk (`MEDIA_ROOT`) and is served when `DJANGO_SERVE_MEDIA=True` (default) — suitable for PythonAnywhere. After deploy: `pip install -r requirements.txt`, `migrate`, `collectstatic`, then reload the web app.
-
-### Create an educator
-
-1. Sign up at `/accounts/signup/` (always creates a **student**)
-2. In Django admin (`/admin/`), set the user’s profile role to **Educator**
-3. Or create a superuser: `python manage.py createsuperuser`
-
-Educators use `/educator/` for the dashboard, course/lesson forms, and hotspot placement.
+Public signup always creates a student account. Run `python manage.py createsuperuser`, open `/admin/`, and set a user's profile role to **Educator**. That user can then open `/educator/`.
 
 ### Tests
 
@@ -95,71 +99,76 @@ Educators use `/educator/` for the dashboard, course/lesson forms, and hotspot p
 python manage.py test
 ```
 
-## Project structure
+50 tests cover permissions, educator pages, uploads, progress, login limits and the API.
+
+---
+
+## Configuration
+
+Settings are read from the environment or `.env`. Debug mode is off unless you turn it on, and the app refuses to start in production without a secret key.
+
+| Variable | Purpose |
+|----------|---------|
+| `DJANGO_SECRET_KEY` | Required in production |
+| `DJANGO_DEBUG` | `True` for local work only |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated hostnames |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Full origins, e.g. `https://example.com` |
+| `DATABASE_URL` | PostgreSQL connection; SQLite is used if unset |
+| `DJANGO_TRUSTED_PROXY_COUNT` | Set to `1` behind one proxy such as nginx or Caddy, so login limits apply per visitor |
+
+Upload sizes, API rates and login limits can also be changed; see [`.env.example`](.env.example).
+
+**Updating a server:** install the requirements, run `migrate` and `collectstatic`, then restart. The Docker image does the last three by itself when it starts.
+
+---
+
+## API
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /api/courses/` | List courses |
+| `GET /api/courses/<id>/` | One course |
+| `GET /api/lessons/<id>/` | A lesson with its model and hotspots |
+| `POST /api/lessons/<id>/complete/` | Mark complete (signed in) |
+| `GET /api/me/progress/` | Your progress (signed in) |
+| `/api/educator/courses/`, `/lessons/`, `/annotations/` | Educator editing, limited to your own content |
+
+---
+
+## Project layout
 
 ```
-3d-learning-platform/
-├── accounts/           # Auth, profiles, student/educator roles
-├── courses/            # Courses, lessons, annotations, progress, APIs
-│   ├── management/commands/seed_demo.py
-│   └── templates/courses/
-├── learning_platform/  # Django project settings & URLs
-├── media/              # Uploaded models & thumbnails (demo assets included)
-├── static/             # CSS + Three.js lesson viewer / hotspot placer
-├── templates/          # Shared base template
-├── manage.py
-├── requirements.txt
-└── .env.example
+accounts/            Sign-up, login, roles and login limits
+courses/             Courses, lessons, hotspots, progress, API and tests
+learning_platform/   Settings and URLs
+static/js/           3D viewer, hotspot editor and orientation preview
+static/vendor/       Bundled Three.js
+templates/           Shared base template
+media/               Sample models and thumbnails
+docs/                README images
 ```
 
-## Main routes
+---
 
-| Path | Description |
-| --- | --- |
-| `/` | Home / featured courses |
-| `/courses/` | Course list |
-| `/courses/<id>/` | Course detail & lesson path |
-| `/viewer/<lesson_id>/` | Interactive 3D lesson viewer |
-| `/accounts/` | Login, signup, profile |
-| `/educator/` | Educator dashboard & editors |
-| `/api/` | REST API |
-| `/admin/` | Django admin |
+## Model credits
 
-### API (selection)
+The sample models come from Sketchfab. Thank you to their creators.
 
-- `GET /api/courses/` — list courses  
-- `GET /api/courses/<id>/` — course detail  
-- `GET /api/lessons/<id>/` — lesson + annotations  
-- `POST /api/lessons/<id>/complete/` — mark complete (auth)  
-- `GET /api/me/progress/` — current user’s progress  
-- `/api/educator/courses|lessons|annotations/` — educator ViewSets  
+| Model | Creator | Licence |
+|-------|---------|---------|
+| [Animal cell](https://sketchfab.com/3d-models/animal-cell-downloadable-ddc40bb0900544959f02d3ff83c32615) | Lauri Purhonen | CC BY 4.0 |
+| [Cell membrane](https://sketchfab.com/3d-models/cell-membrane-b3564ec834f84397a3188edab5e5acd9), [Actin filaments](https://sketchfab.com/3d-models/actine-filaments-083e5818ac8c41be835767591c65d02a) | Lukas Ded | CC BY 4.0 |
+| [Nucleus](https://sketchfab.com/3d-models/nucleus-0130c1dcee47436bac0dca3bfa4307f5), [Ribosome](https://sketchfab.com/3d-models/ribosome-fec21ff4a60a4b1bb933c98df942337e), [Endoplasmic reticulum](https://sketchfab.com/3d-models/endoplasmic-reticulum-cd27ea87988348faa351ae2b7237e1d9), [Golgi apparatus](https://sketchfab.com/3d-models/golgi-apparatuscomplex-f9a893dac37e43a487bc92e7f828db50) | MajoraMaster | CC BY 4.0 |
+| [Mitochondrion cross-section](https://sketchfab.com/3d-models/mitochondrion-cross-section-wip-3e1a48d279894cb0af63b28e99e8b62c) | naratech | CC BY-NC 4.0 (non-commercial) |
+| [Power transformer](https://sketchfab.com/3d-models/high-voltage-power-transformer-727bc7bb6777467dbea2ab6e0590bf4a) | Showdoze | CC BY-NC 4.0 (non-commercial) |
+| [DC motor](https://sketchfab.com/3d-models/machinery-single-pashe-dc-motor-bbeb81be53fe459aa666e975dbc9448f) | Mechanical 3D | CC BY 4.0 |
+| [Quadrocopter](https://sketchfab.com/3d-models/quadrocopter-2-6885c5f1a68148e1b2b3a4f69b8b3d70) | yanix | CC BY 4.0 |
+| [Arduino Uno](https://sketchfab.com/3d-models/arduino-uno-775a2bf901a74fd190f175f5f0dcf2d0) | kakaeka | CC BY 4.0 |
+| [ESP32](https://sketchfab.com/3d-models/esp32-78c2b5a932a1463bbc6e8ada630a0545) | davydtovstyj | CC BY 4.0 |
+| [ATmega328P](https://sketchfab.com/3d-models/atmega328pu-153addc26c014792b8a08ebcf10604d8) | rave-games | CC BY 4.0 |
 
-Browse the API at `/api/` when the server is running (session auth supported).
+Lessons on the live site credit their own models in the lesson description. Three.js is used under the MIT licence.
 
-## Using the 3D viewer
+## Licence
 
-1. Browse a course and open a lesson with a `.glb` / `.gltf` model.
-2. Drag to orbit, scroll to zoom.
-3. Click numbered hotspots (or the sidebar list) to read callouts.
-4. Mark the lesson complete when finished; progress shows on your profile and course pages.
-
-Educators can place hotspots visually from the educator tools without editing raw coordinates by hand.
-
-## Demo data
-
-```bash
-python manage.py seed_demo
-```
-
-Creates **Demo: Explore a Box** with a generated box `.glb` and three face hotspots. Open the printed `/viewer/<id>/` URL after seeding.
-
-## Development notes
-
-- Static assets live in `static/`; media uploads go to `media/`.
-- Demo models and course thumbnails under `media/3d_models/` and `media/course_thumbnails/` are kept in the repo for a working local/demo site.
-- With `DEBUG=False`, configure `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`, then run `python manage.py collectstatic`.
-- Login attempts are rate-limited; API requests use DRF anon/user throttles.
-
-## License
-
-No license file is included yet. Add one if you want others to reuse this project under clear terms.
+Personal portfolio project by [Anuj Srivastava](https://github.com/AufBhau). No open-source licence has been granted for the code.

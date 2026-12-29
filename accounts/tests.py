@@ -83,3 +83,107 @@ class LoginThrottleTests(TestCase):
             {"username": "victim", "password": "correct-horse-battery"},
         )
         self.assertEqual(response.status_code, 302)
+
+    @override_settings(
+        LOGIN_ATTEMPT_LIMIT=3,
+        LOGIN_IP_ATTEMPT_LIMIT=20,
+        LOGIN_ATTEMPT_WINDOW=60,
+        TRUSTED_PROXY_COUNT=0,
+    )
+    def test_failures_from_one_client_do_not_block_another(self):
+        for _ in range(3):
+            self.client.post(
+                reverse("login"),
+                {"username": "victim", "password": "wrong-password"},
+                REMOTE_ADDR="203.0.113.10",
+            )
+
+        locked = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "wrong-password"},
+            REMOTE_ADDR="203.0.113.10",
+        )
+        self.assertEqual(locked.status_code, 429)
+
+        other_client = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "correct-horse-battery"},
+            REMOTE_ADDR="203.0.113.20",
+        )
+        self.assertEqual(other_client.status_code, 302)
+
+    @override_settings(
+        LOGIN_ATTEMPT_LIMIT=3,
+        LOGIN_IP_ATTEMPT_LIMIT=20,
+        LOGIN_ATTEMPT_WINDOW=60,
+        TRUSTED_PROXY_COUNT=0,
+    )
+    def test_spoofed_forwarded_for_does_not_bypass_limit(self):
+        for index in range(3):
+            self.client.post(
+                reverse("login"),
+                {"username": "victim", "password": "wrong-password"},
+                REMOTE_ADDR="203.0.113.10",
+                HTTP_X_FORWARDED_FOR=f"198.51.100.{index}",
+            )
+
+        locked = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "wrong-password"},
+            REMOTE_ADDR="203.0.113.10",
+            HTTP_X_FORWARDED_FOR="198.51.100.99",
+        )
+        self.assertEqual(locked.status_code, 429)
+
+    @override_settings(
+        LOGIN_ATTEMPT_LIMIT=3,
+        LOGIN_IP_ATTEMPT_LIMIT=20,
+        LOGIN_ATTEMPT_WINDOW=60,
+        TRUSTED_PROXY_COUNT=1,
+    )
+    def test_trusted_proxy_uses_address_from_trusted_end(self):
+        for index in range(3):
+            self.client.post(
+                reverse("login"),
+                {"username": "victim", "password": "wrong-password"},
+                REMOTE_ADDR="10.0.0.1",
+                HTTP_X_FORWARDED_FOR=f"198.51.100.{index}, 203.0.113.10",
+            )
+
+        locked = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "wrong-password"},
+            REMOTE_ADDR="10.0.0.1",
+            HTTP_X_FORWARDED_FOR="198.51.100.50, 203.0.113.10",
+        )
+        self.assertEqual(locked.status_code, 429)
+
+        other_client = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "correct-horse-battery"},
+            REMOTE_ADDR="10.0.0.1",
+            HTTP_X_FORWARDED_FOR="198.51.100.50, 203.0.113.77",
+        )
+        self.assertEqual(other_client.status_code, 302)
+
+    @override_settings(
+        LOGIN_ATTEMPT_LIMIT=5,
+        LOGIN_IP_ATTEMPT_LIMIT=4,
+        LOGIN_ATTEMPT_WINDOW=60,
+        TRUSTED_PROXY_COUNT=0,
+    )
+    def test_per_ip_limit_blocks_username_spraying(self):
+        User.objects.create_user("other", password="correct-horse-battery")
+        for username in ("victim", "other", "missing", "nobody"):
+            self.client.post(
+                reverse("login"),
+                {"username": username, "password": "wrong-password"},
+                REMOTE_ADDR="203.0.113.10",
+            )
+
+        locked = self.client.post(
+            reverse("login"),
+            {"username": "victim", "password": "correct-horse-battery"},
+            REMOTE_ADDR="203.0.113.10",
+        )
+        self.assertEqual(locked.status_code, 429)
