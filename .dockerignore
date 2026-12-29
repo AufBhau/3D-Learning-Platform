@@ -9,3 +9,6 @@ __pycache__
 **/__pycache__
 _db_recovery
 *.md
+video_course
+_phase1_shots
+.github

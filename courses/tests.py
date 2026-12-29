@@ -250,7 +250,7 @@ class UploadSizeValidationTests(TestCase):
                     content_type="model/gltf-binary",
                 )
             },
-            course=Course(title="tmp", description="d"),
+            course=Course.objects.create(title="tmp", description="d"),
         )
         self.assertFalse(form.is_valid())
         self.assertIn("model_file", form.errors)
